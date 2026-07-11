@@ -1,0 +1,6 @@
+# No Python packages required.
+# Shift Board is a single static HTML file (shiftboard.html).
+#
+# To serve locally with Python's built-in HTTP server:
+#   python -m http.server 8000
+# Then open http://localhost:8000/shiftboard.html

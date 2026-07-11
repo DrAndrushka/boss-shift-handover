@@ -1,0 +1,603 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Shift Board</title>
+<style>
+  :root {
+    --bg: #f7f6f2; --surface: #ffffff; --border: #d4d1ca;
+    --text: #28251d; --muted: #7a7974; --accent: #01696f;
+    --discharged: #e3f0da; --discharged-line: #c4dcb0;
+  }
+  * { box-sizing: border-box; }
+  body {
+    font-family: -apple-system, "Helvetica Neue", Arial, sans-serif;
+    background: var(--bg); color: var(--text);
+    margin: 0; padding: 20px; font-size: 14px;
+  }
+  h1 { font-size: 18px; margin: 0 0 14px; }
+  .toolbar { margin-bottom: 12px; display: flex; gap: 8px; }
+  .toolbar button {
+    font: inherit; padding: 7px 13px; border: 1px solid var(--border);
+    border-radius: 6px; background: var(--surface); cursor: pointer;
+  }
+  .toolbar button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .toolbar button.shift {
+    background: #28251d; color: #fff; border-color: #28251d;
+    font-weight: 600; letter-spacing: .02em;
+  }
+  .toolbar button.shift:focus { box-shadow: 0 0 0 3px rgba(1,105,111,.4); outline: none; }
+
+  /* handover modal */
+  #overlay {
+    position: fixed; inset: 0; background: rgba(20,19,18,.45);
+    display: none; align-items: center; justify-content: center; z-index: 50;
+  }
+  #overlay.show { display: flex; }
+  #modal {
+    background: var(--surface); border-radius: 12px; width: min(680px, 92vw);
+    max-height: 84vh; display: flex; flex-direction: column;
+    box-shadow: 0 18px 50px rgba(0,0,0,.28);
+    animation: pop .18s cubic-bezier(.34,1.56,.64,1);
+  }
+  @keyframes pop { from { transform: scale(.96); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+  #modal header {
+    padding: 16px 20px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  #modal header h2 { font-size: 15px; margin: 0; }
+  #modal header .hint { font-size: 12px; color: var(--muted); }
+  #modal .body .edit-note { font-size: 11px; color: var(--muted); margin: 0 0 6px; }
+  #modal .body {
+    padding: 16px 20px; overflow-y: auto;
+  }
+  #reportText {
+    width: 100%; min-height: 220px; font: inherit; font-size: 13.5px; line-height: 1.55;
+    border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px;
+    resize: vertical; background: #fbfbf9; color: var(--text);
+  }
+  #modal footer {
+    padding: 12px 20px; border-top: 1px solid var(--border);
+    display: flex; gap: 10px; align-items: center; justify-content: flex-end;
+  }
+  #modal footer .status { flex: 1; font-size: 12px; color: var(--accent); font-weight: 600; }
+  #copyBtn {
+    font: inherit; font-weight: 600; padding: 9px 18px; border: none; border-radius: 8px;
+    background: var(--accent); color: #fff; cursor: pointer;
+  }
+  #copyBtn:focus { outline: none; box-shadow: 0 0 0 3px rgba(1,105,111,.4); }
+  #closeBtn {
+    font: inherit; padding: 9px 16px; border: 1px solid var(--border);
+    border-radius: 8px; background: var(--surface); cursor: pointer;
+  }
+  #closeBtn:focus { outline: none; box-shadow: 0 0 0 3px rgba(1,105,111,.3); }
+
+  table { width: 100%; border-collapse: collapse; background: var(--surface);
+          table-layout: fixed; }
+  th, td { text-align: left; border: 1px solid var(--border);
+           padding: 0; vertical-align: top; }
+
+  th { font-size: 11px; text-transform: uppercase; letter-spacing: .04em;
+       color: var(--muted); padding: 8px 10px; background: #faf9f6; }
+  col.c-patient { width: 120px; }
+  col.c-dept    { width: 55px; }
+  col.c-dx      { width: 130px; }
+  col.c-comorb  { width: 110px; }
+  col.c-todo    { width: 160px; }
+  col.c-abd     { width: 175px; }
+  col.c-other   { width: 150px; }
+  col.c-notes   { width: auto; }
+  col.c-status  { width: 85px; }
+  col.c-del     { width: 40px; }
+
+  /* editable cells */
+  .cell { padding: 6px 10px; min-height: 30px; outline: none;
+          word-break: break-word; line-height: 1.35; }
+  /* free-text cells preserve line breaks; the todo container must NOT */
+  .cell[contenteditable] { white-space: pre-wrap; }
+  .cell[data-field="todo"] { white-space: normal; }
+  .cell:focus { background: #eef4f2; box-shadow: inset 0 0 0 2px var(--accent); }
+  tr.discharged { background: var(--discharged); }
+  tr.discharged td { border-color: var(--discharged-line); }
+
+  /* todo cell */
+  .todo-item { display: flex; align-items: center; gap: 6px; padding: 0; line-height: 1.5; }
+  .todo-item .emoji { cursor: pointer; user-select: none; outline: none;
+                      border-radius: 3px; padding: 0 2px; }
+  .todo-item .emoji:focus { box-shadow: inset 0 0 0 2px var(--accent); }
+  .todo-item .ttext { flex: 1; outline: none; border-radius: 3px; padding: 0 2px; }
+  .todo-item .ttext:focus { background: #eef4f2; box-shadow: inset 0 0 0 2px var(--accent); }
+  .todo-hint { color: var(--muted); font-size: 11px; }
+
+  /* status cell */
+  .status-cell { padding: 8px 10px; cursor: pointer; user-select: none; outline: none; }
+  .status-cell:focus { background: #eef4f2; box-shadow: inset 0 0 0 2px var(--accent); }
+
+  /* delete cell */
+  .del-cell { padding: 8px; text-align: center; cursor: pointer; user-select: none;
+              outline: none; color: var(--muted); }
+  .del-cell:hover { color: #a12c7b; }
+  .del-cell:focus { background: #f7e4ef; box-shadow: inset 0 0 0 2px #a12c7b; color: #a12c7b; }
+
+  /* symptoms cell: abdomen grid + free text */
+  .symp-wrap { padding: 6px 10px; display: flex; flex-direction: column; gap: 6px; }
+  .abdomen {
+    display: grid; grid-template-columns: repeat(3, 20px); grid-template-rows: repeat(3, 20px);
+    gap: 2px; width: max-content;
+  }
+  .abdomen .sq {
+    width: 20px; height: 20px; border: 1px solid var(--border); border-radius: 3px;
+    background: #fbfbf9; cursor: pointer; outline: none;
+  }
+  .abdomen .sq.on { background: #d9534f; border-color: #b93b37; }
+  .abdomen .sq:focus { box-shadow: 0 0 0 2px var(--accent); }
+  .symp-text { outline: none; border-radius: 3px; padding: 2px 3px; min-height: 20px;
+               white-space: pre-wrap; word-break: break-word; line-height: 1.35; }
+  .symp-text:focus { background: #eef4f2; box-shadow: inset 0 0 0 2px var(--accent); }
+  .symp-text[data-abdtext]:empty::before { content: "vēders…"; color: var(--muted); }
+  .symp-text[data-other]:empty::before { content: "citi simptomi…"; color: var(--muted); }
+</style>
+</head>
+<body>
+  <h1>Shift Board</h1>
+  <div class="toolbar">
+    <button class="primary" id="addBtn">+ Patient</button>
+    <button class="shift" id="shiftBtn">📋 COMPLETE THE SHIFT</button>
+    <span style="flex:1"></span>
+    <span class="todo-hint">⌘/Ctrl+Enter: new patient · ⌘/Ctrl+Backspace: delete row · Tab / Shift+Tab to move · To-do: focus emoji + Space cycles ❓→⌛→✅ · type task · Enter adds next</span>
+  </div>
+
+  <table>
+    <colgroup>
+      <col class="c-patient"><col class="c-dept"><col class="c-dx">
+      <col class="c-comorb"><col class="c-todo"><col class="c-abd">
+      <col class="c-other"><col class="c-notes"><col class="c-status"><col class="c-del">
+    </colgroup>
+    <thead>
+      <tr>
+        <th>Patient</th><th>Dept</th><th>Diagnosis</th><th>Comorbidities</th>
+        <th>To-do</th><th>Sāpes vēderā</th><th>Citi simptomi</th><th>Notes</th><th>Status</th><th></th>
+      </tr>
+    </thead>
+    <tbody id="rows"></tbody>
+  </table>
+
+  <!-- handover pop-up -->
+  <div id="overlay">
+    <div id="modal" role="dialog" aria-modal="true" aria-label="Shift handover">
+      <header>
+        <h2>WhatsApp bossam</h2>
+        <span class="hint">Esc aizver</span>
+      </header>
+      <div class="body">
+        <p class="edit-note">Rediģējams — vari veikt izmaiņas pirms kopēšanas.</p>
+        <textarea id="reportText" spellcheck="false"></textarea>
+      </div>
+      <footer>
+        <span class="status" id="copyStatus"></span>
+        <button id="copyBtn">📋 Kopēt</button>
+      </footer>
+    </div>
+  </div>
+
+<script>
+// ================= DATA =================
+const STORE_KEY = "shiftboard.current";
+const EMOJI = { quest: "❓", wait: "⌛", done: "✅" };
+const NEXT_STATE = { quest: "wait", wait: "done", done: "quest" };
+
+// Abdomen 3x3 regions. Screen-left = PATIENT's right (I face the patient).
+// Index order: 0 1 2 / 3 4 5 / 6 7 8
+const ABDOMEN = [
+  "labā paribe",     "epigastrijs",  "kreisā paribe",
+  "labais sāns",     "ap nabu",      "kreisais sāns",
+  "labais iegurnis", "hipogastrijs", "kreisais iegurnis"
+];
+
+// normalise any stored/new patient into the current shape
+function normalise(p) {
+  // merge legacy `state` into notes once
+  if (p.state && p.state.trim()) {
+    p.notes = (p.notes && p.notes.trim()) ? (p.notes + " — " + p.state) : p.state;
+  }
+  delete p.state;
+  if (!Array.isArray(p.abdomen) || p.abdomen.length !== 9)
+    p.abdomen = [false,false,false,false,false,false,false,false,false];
+  // legacy single `symptoms` field → abdomen text box
+  if (typeof p.abdtext !== "string") p.abdtext = (typeof p.symptoms === "string" ? p.symptoms : "");
+  delete p.symptoms;
+  if (typeof p.other !== "string") p.other = "";
+  return p;
+}
+
+function load() {
+  const raw = localStorage.getItem(STORE_KEY);
+  if (raw) return JSON.parse(raw).map(normalise);
+  return [ normalise({
+    id: 1, patient: "Smirnovs-53M", department: "2B",
+    diagnosis: "holecistīts", comorbidities: "CD II, PAH",
+    notes: "", abdtext: "vēders mīksts", other: "slikta dūša",
+    abdomen: [true,false,false,false,false,false,false,false,false],
+    todo: [ { text: "asinis", state: "done" },
+            { text: "urīns", state: "wait" },
+            { text: "CT", state: "quest" } ],
+    handover: "", status: "active"
+  }) ];
+}
+function save() { localStorage.setItem(STORE_KEY, JSON.stringify(patients)); }
+let patients = load();
+
+function esc(s) {
+  return String(s ?? "").replace(/[&<>]/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;" }[c]));
+}
+function byId(id) { return patients.find(p => p.id === id); }
+
+// plain-text cells (order independent of column order)
+const TEXT_FIELDS = ["patient","department","diagnosis","comorbidities","notes"];
+
+// ================= RENDER =================
+function render() {
+  const tbody = document.getElementById("rows");
+  // active first, discharged sink to bottom (stable within each group)
+  const sorted = [...patients].sort((a, b) =>
+    (a.status === "discharged") - (b.status === "discharged"));
+
+  tbody.innerHTML = sorted.map(p => `
+    <tr data-id="${p.id}" class="${p.status === "discharged" ? "discharged" : ""}">
+      ${["patient","department","diagnosis","comorbidities"].map(f =>
+        `<td><div class="cell" contenteditable data-field="${f}" data-id="${p.id}">${esc(p[f])}</div></td>`).join("")}
+      <td>${todoCellHTML(p)}</td>
+      <td>${abdCellHTML(p)}</td>
+      <td>${otherCellHTML(p)}</td>
+      <td><div class="cell" contenteditable data-field="notes" data-id="${p.id}">${esc(p.notes)}</div></td>
+      <td><div class="status-cell" tabindex="0" data-status data-id="${p.id}">${p.status === "discharged" ? "🟢 out" : "🔵 active"}</div></td>
+      <td><div class="del-cell" tabindex="0" data-del data-id="${p.id}" title="Delete patient">🗑</div></td>
+    </tr>`).join("");
+}
+
+function abdCellHTML(p) {
+  const squares = ABDOMEN.map((label, i) =>
+    `<div class="sq ${p.abdomen[i] ? "on" : ""}" tabindex="0" role="button"
+          data-abd data-id="${p.id}" data-i="${i}" title="${esc(label)}" aria-label="${esc(label)}"></div>`
+  ).join("");
+  return `<div class="symp-wrap">
+            <div class="abdomen" role="group" aria-label="Vēdera sāpju karte">${squares}</div>
+            <div class="symp-text" contenteditable data-abdtext data-id="${p.id}">${esc(p.abdtext)}</div>
+          </div>`;
+}
+
+function otherCellHTML(p) {
+  return `<div class="symp-wrap">
+            <div class="symp-text" contenteditable data-other data-id="${p.id}">${esc(p.other)}</div>
+          </div>`;
+}
+
+function todoCellHTML(p) {
+  const items = p.todo.map((t, i) => `
+    <div class="todo-item" data-i="${i}">
+      <span class="emoji" tabindex="0" data-emoji data-id="${p.id}" data-i="${i}">${EMOJI[t.state]}</span>
+      <span class="ttext" contenteditable data-ttext data-id="${p.id}" data-i="${i}">${esc(t.text)}</span>
+    </div>`).join("");
+  // trailing empty input line to add a new task by typing
+  return `<div class="cell" data-field="todo" data-id="${p.id}" style="cursor:text">
+            ${items}
+            <div class="todo-item" data-new>
+              <span class="emoji">＋</span>
+              <span class="ttext" contenteditable data-newtodo data-id="${p.id}"></span>
+            </div>
+          </div>`;
+}
+
+render();
+
+// ================= EDITING =================
+const tbody = document.getElementById("rows");
+
+// save plain text/notes/state cells on input (no re-render → keep caret)
+tbody.addEventListener("input", e => {
+  const cell = e.target.closest("[data-field]:not([data-field='todo'])");
+  if (cell) {
+    const p = byId(Number(cell.dataset.id));
+    if (p) { p[cell.dataset.field] = cell.innerText; save(); }
+    return;
+  }
+  // editing an existing todo task's text
+  const tt = e.target.closest("[data-ttext]");
+  if (tt) {
+    const p = byId(Number(tt.dataset.id));
+    if (p) { p.todo[Number(tt.dataset.i)].text = tt.innerText; save(); }
+    return;
+  }
+  // abdomen free text (save without re-render to keep caret)
+  const at = e.target.closest("[data-abdtext]");
+  if (at) {
+    const p = byId(Number(at.dataset.id));
+    if (p) { p.abdtext = at.innerText; save(); }
+    return;
+  }
+  // citi simptomi free text
+  const ot = e.target.closest("[data-other]");
+  if (ot) {
+    const p = byId(Number(ot.dataset.id));
+    if (p) { p.other = ot.innerText; save(); }
+  }
+});
+
+// STATUS toggle: click cycles active <-> discharged
+tbody.addEventListener("click", e => {
+  const st = e.target.closest("[data-status]");
+  if (st) {
+    const p = byId(Number(st.dataset.id));
+    p.status = p.status === "discharged" ? "active" : "discharged";
+    save(); render(); return;
+  }
+  // click emoji to cycle
+  const em = e.target.closest("[data-emoji]");
+  if (em) {
+    const p = byId(Number(em.dataset.id));
+    const i = Number(em.dataset.i);
+    p.todo[i].state = NEXT_STATE[p.todo[i].state];
+    save();
+    em.textContent = EMOJI[p.todo[i].state];   // update in place, no re-render
+    return;
+  }
+  // click abdomen square to toggle pain region
+  const abd = e.target.closest("[data-abd]");
+  if (abd) {
+    const p = byId(Number(abd.dataset.id));
+    const i = Number(abd.dataset.i);
+    p.abdomen[i] = !p.abdomen[i];
+    save();
+    abd.classList.toggle("on", p.abdomen[i]);   // in place, no re-render
+    return;
+  }
+  // click trash to delete (instant, irreversible)
+  const del = e.target.closest("[data-del]");
+  if (del) { deletePatient(Number(del.dataset.id)); return; }
+});
+
+function deletePatient(id) {
+  patients = patients.filter(p => p.id !== id);
+  if (lastRowId === id) lastRowId = null;   // don't let a stale id target another row
+  save(); render();
+}
+
+// keyboard: Space cycles emoji when on a todo task; Enter adds next; Tab-wrap
+tbody.addEventListener("keydown", e => {
+  // --- new-todo line: Enter commits it and opens another ---
+  const newt = e.target.closest("[data-newtodo]");
+  if (newt) {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      const p = byId(Number(newt.dataset.id));
+      const text = newt.innerText.trim();
+      if (text) {
+        p.todo.push({ text, state: "quest" });
+        save(); render();
+        // refocus a fresh new-todo box in same row
+        const box = tbody.querySelector(`[data-newtodo][data-id="${p.id}"]`);
+        if (box) box.focus();
+      }
+    }
+    return;
+  }
+  // --- emoji cell focused: Space cycles ❓→⌛→✅ ---
+  const em = e.target.closest("[data-emoji]");
+  if (em && (e.key === " " || e.key === "Spacebar")) {
+    e.preventDefault();
+    const p = byId(Number(em.dataset.id));
+    const i = Number(em.dataset.i);
+    p.todo[i].state = NEXT_STATE[p.todo[i].state];
+    save();
+    em.textContent = EMOJI[p.todo[i].state];   // update in place, keep focus
+    return;
+  }
+  // --- delete cell focused: Enter or Space deletes (instant) ---
+  const del = e.target.closest("[data-del]");
+  if (del && (e.key === "Enter" || e.key === " " || e.key === "Spacebar")) {
+    e.preventDefault();
+    deletePatient(Number(del.dataset.id));
+    return;
+  }
+  // --- abdomen square focused: Space or Enter toggles pain region ---
+  const abd = e.target.closest("[data-abd]");
+  if (abd && (e.key === " " || e.key === "Spacebar" || e.key === "Enter")) {
+    e.preventDefault();
+    const p = byId(Number(abd.dataset.id));
+    const i = Number(abd.dataset.i);
+    p.abdomen[i] = !p.abdomen[i];
+    save();
+    abd.classList.toggle("on", p.abdomen[i]);
+    return;
+  }
+  // --- status cell focused: Space or Enter toggles active <-> discharged ---
+  const st = e.target.closest("[data-status]");
+  if (st && (e.key === " " || e.key === "Spacebar" || e.key === "Enter")) {
+    e.preventDefault();
+    const p = byId(Number(st.dataset.id));
+    p.status = p.status === "discharged" ? "active" : "discharged";
+    save();
+    const stayId = p.id;
+    render();
+    // keep focus on the same patient's status cell after re-sort
+    const again = tbody.querySelector(`[data-status][data-id="${stayId}"]`);
+    if (again) again.focus();
+    return;
+  }
+});
+
+// ================= TAB NAVIGATION =================
+// Ordered focus ring: [+ Patient button] then every grid cell in DOM order,
+// including emoji and status cells. Tab wraps last→first (the button).
+function focusables() {
+  const addBtn = document.getElementById("addBtn");
+  const shiftBtn = document.getElementById("shiftBtn");
+  const cells = Array.from(
+    tbody.querySelectorAll('[contenteditable], [data-emoji], [data-abd], [data-status], [data-del]'));
+  return [addBtn, shiftBtn, ...cells];   // Tab: + Patient → COMPLETE THE SHIFT → grid
+}
+
+document.addEventListener("keydown", e => {
+  if (e.key !== "Tab") return;
+  if (e.ctrlKey || e.metaKey || e.altKey) return;   // let Ctrl/Cmd/Alt+Tab reach the browser
+  const ring = focusables();
+  const idx = ring.indexOf(document.activeElement);
+  if (idx === -1) return;                 // focus is somewhere we don't manage
+  e.preventDefault();
+  const next = e.shiftKey
+    ? ring[(idx - 1 + ring.length) % ring.length]
+    : ring[(idx + 1) % ring.length];
+  next.focus();
+  // place caret at end for editable text cells only
+  if (next.isContentEditable) {
+    const r = document.createRange(); r.selectNodeContents(next); r.collapse(false);
+    const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
+  }
+});
+
+// ================= HANDOVER (Latvian) =================
+// Per ACTIVE patient, sentences in order:
+//   1. Name - dept - diagnosis (blakusdiagnozes: ...).
+//   2. Abdomen: nothing marked -> "vēders nesāpīgs"; marked -> "sāp [regions]"; then abdomen text appended.
+//   3. Citi simptomi (only if written).
+//   4. Izdarīts: [✅].   5. Gaida: [⌛] (only if any).  ❓ omitted. Notes never included.
+function abdomenSentence(p) {
+  const marked = ABDOMEN.filter((_, i) => p.abdomen[i]);
+  const txt = (p.abdtext || "").trim();
+  let s = marked.length ? `sāp ${marked.join(", ")}` : "vēders nesāpīgs";
+  if (txt) s += `, ${txt}`;
+  return s + ".";
+}
+
+function handoverFor(p) {
+  const parts = [];
+
+  // 1 — who - department - diagnosis (blakusdiagnozes: ...)
+  let s1 = p.patient || "(bez vārda)";
+  if (p.department) s1 += ` - ${p.department}`;
+  if (p.diagnosis)  s1 += ` - ${p.diagnosis}`;
+  if (p.comorbidities && p.comorbidities.trim())
+    s1 += ` (blakusdiagnozes: ${p.comorbidities.trim()})`;
+  parts.push(s1 + ".");
+
+  // 2 — abdomen sentence (grid + abdomen text)
+  parts.push(abdomenSentence(p));
+
+  // 3 — citi simptomi, own sentence, only if written
+  const other = (p.other || "").trim();
+  if (other) parts.push(other.replace(/\.*$/, "") + ".");
+
+  // 4 — done (✅)
+  const done = p.todo.filter(t => t.state === "done").map(t => t.text.trim()).filter(Boolean);
+  if (done.length) parts.push(`Izdarīts: ${done.join(", ")}.`);
+
+  // 5 — waiting (⌛), only if any. ❓ omitted.
+  const waiting = p.todo.filter(t => t.state === "wait").map(t => t.text.trim()).filter(Boolean);
+  if (waiting.length) parts.push(`Gaida: ${waiting.join(", ")}.`);
+
+  // 6 — notes as the closing line (only if written)
+  const notes = (p.notes || "").trim();
+  if (notes) parts.push(notes);
+
+  return parts.join(" ");
+}
+
+function buildReport() {
+  const active = patients.filter(p => p.status !== "discharged");
+  if (!active.length) return "(Nav aktīvu pacientu.)";
+  return active.map(p => handoverFor(p)).join("\n\n");
+}
+
+const overlay   = document.getElementById("overlay");
+const reportText = document.getElementById("reportText");
+const copyStatus = document.getElementById("copyStatus");
+
+function openReport() {
+  reportText.value = buildReport();
+  copyStatus.textContent = "";
+  overlay.classList.add("show");
+  document.getElementById("copyBtn").focus();   // land on Copy, Tab-reachable
+}
+
+function closeReport() {
+  overlay.classList.remove("show");
+  document.getElementById("shiftBtn").focus();  // return focus to the button
+}
+
+async function copyReport() {
+  try {
+    await navigator.clipboard.writeText(reportText.value);
+    copyStatus.textContent = "✓ Nokopēts starpliktuvē";
+  } catch (err) {
+    // fallback: select the text so the user can Cmd+C
+    reportText.focus(); reportText.select();
+    copyStatus.textContent = "Iezīmēts — nospied Cmd+C";
+  }
+}
+
+document.getElementById("shiftBtn").addEventListener("click", openReport);
+document.getElementById("copyBtn").addEventListener("click", copyReport);
+// click outside the modal closes it
+overlay.addEventListener("click", e => { if (e.target === overlay) closeReport(); });
+// Esc closes
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && overlay.classList.contains("show")) closeReport();
+});
+
+// ================= ADD PATIENT =================
+function addPatient() {
+  const p = normalise({
+    id: Date.now(), patient: "", department: "", diagnosis: "",
+    comorbidities: "", notes: "", abdtext: "", other: "",
+    abdomen: [false,false,false,false,false,false,false,false,false],
+    todo: [], handover: "", status: "active"
+  });
+  patients.unshift(p);          // add at the TOP
+  save(); render();
+  // focus the new row's first cell
+  const first = tbody.querySelector(`[data-field="patient"][data-id="${p.id}"]`);
+  if (first) first.focus();
+}
+document.getElementById("addBtn").addEventListener("click", addPatient);
+
+// Cmd+Enter (Mac) / Ctrl+Enter (Win/Linux) → new patient, from anywhere.
+// Cmd+Backspace / Ctrl+Backspace → delete the patient whose row is focused (instant).
+// Both ignored while the handover pop-up is open.
+// Track the last patient row the user touched (focus OR click), so the
+// delete shortcut works even when a click lands on a non-focusable target.
+let lastRowId = null;
+document.addEventListener("focusin", e => {
+  const row = e.target.closest && e.target.closest("tr[data-id]");
+  if (row) lastRowId = Number(row.dataset.id);
+});
+tbody.addEventListener("mousedown", e => {
+  const row = e.target.closest && e.target.closest("tr[data-id]");
+  if (row) lastRowId = Number(row.dataset.id);
+});
+
+function focusedPatientId() {
+  const el = document.activeElement;
+  const row = el && el.closest ? el.closest("tr[data-id]") : null;
+  if (row) return Number(row.dataset.id);
+  // fallback: last row we focused or clicked, if it still exists
+  if (lastRowId != null && patients.some(p => p.id === lastRowId)) return lastRowId;
+  return null;
+}
+
+document.addEventListener("keydown", e => {
+  if (overlay.classList.contains("show")) return;
+  const mod = e.metaKey || e.ctrlKey;
+  if (!mod || e.altKey) return;
+
+  if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
+    addPatient();
+  } else if (e.key === "Backspace") {
+    const id = focusedPatientId();
+    if (id != null) { e.preventDefault(); deletePatient(id); }
+  }
+});
+</script>
+</body>
+</html>
